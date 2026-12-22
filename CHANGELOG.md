@@ -6,6 +6,10 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/) e i
 
 ## [Non rilasciato]
 
+### Aggiunto
+
+- **Verifica opzionale della casella via SMTP.** Interfaccia `MailboxProber` e implementazione `SmtpMailboxProber`: chiede al server MX se accetta il destinatario (`RCPT TO`) senza inviare messaggi, riconosce i domini catch-all e restituisce un `MailboxProbeResult` con stato `EXISTS`, `NOT_FOUND`, `CATCH_ALL` o `UNKNOWN`. `EmailValidator` non la usa: il suo comportamento non cambia. Vedi [SMTP mailbox verification](README.md#smtp-mailbox-verification-optional).
+
 ### ⚠ Cambi di comportamento
 
 - **Protezione SSRF sugli host MX attiva di default.** `DnsMxResolver::$rejectNonPublicHosts` passa da `false` a `true`: `new EmailValidator()` e `new DnsMxResolver()` scartano ora gli host MX che non risolvono esclusivamente verso indirizzi pubblici (loopback, reti private, link-local incluso l'endpoint dei metadati cloud `169.254.169.254`, range riservati) e quelli senza alcun record A/AAAA. Se nessun host resta, `validate()` restituisce `EmailError::NON_PUBLIC_MX_HOST` (o `DNS_FAILURE` se una delle query A/AAAA è fallita).
@@ -41,6 +45,7 @@ Il formato segue [Keep a Changelog](https://keepachangelog.com/it-IT/1.1.0/) e i
 
 ### Sicurezza
 
+- **Filtro SSRF esteso a multicast, site-local e NAT64.** `FILTER_FLAG_GLOBAL_RANGE` considera pubblici `224.0.0.0/4`, `ff00::/8`, `fec0::/10` e `64:ff9b::/96`: un record AAAA `64:ff9b::a9fe:a9fe` superava `rejectNonPublicHosts` pur portando, su una rete con NAT64, a `169.254.169.254`. Per gli indirizzi NAT64 viene ora controllato l'IPv4 incapsulato, così gli host legittimi dietro DNS64 restano accettati.
 - **Target MX che non sono nomi di dominio sempre scartati** (anche con `rejectNonPublicHosts: false`). `FILTER_VALIDATE_DOMAIN` con `FILTER_FLAG_HOSTNAME` accettava come target MX address literal (`127.0.0.1`, `10.0.0.1`, `169.254.169.254`), nomi a una sola label (`localhost`) e forme numeriche non canoniche (`127.1`, `0177.0.0.1`, `0x7f.0.0.1`, `2130706433`) che `FILTER_VALIDATE_IP` non riconosce ma che `getaddrinfo()`/`inet_aton()` risolvono verso un IP: `getMxHosts()` poteva così restituire host di loopback o della rete interna, con SSRF diretto per chi fa probing SMTP. Ora il target deve avere almeno due label e un TLD alfabetico o punycode, come richiede RFC 5321 §5.1.
 - **Collisioni della forma canonica Gmail con indirizzi non validi.** `canonicalGmailAddress()` non validava l'input: `mario..rossi@gmail.com`, `.mario.rossi@gmail.com`, `x@gmail.com..` (il dominio veniva ripulito con `rtrim()`) e perfino `mario rossi@gmail.com` producevano una forma canonica. Un'applicazione che usa la forma canonica come chiave univoca poteva far collidere un indirizzo invalido con la casella reale (`mariorossi@gmail.com`), bloccandone la registrazione.
 

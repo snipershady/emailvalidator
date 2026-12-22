@@ -27,13 +27,17 @@ final readonly class DnsMxResolver implements MxResolver
     // target numerici che la libc interpreta come IP (127.1, 0177.0.0.1, 0x7f.1)
     private const string TLD_REGEX = '/^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59})$/Di';
 
+    private NativeDnsClient $nativeDnsClient;
+
+    private PublicAddressPolicy $publicAddressPolicy;
+
     public function __construct(
         /** Se true, in assenza di MX accetta un record A/AAAA (implicit MX) */
         private bool $allowImplicitMx = false,
         /**
          * Attivo di default: scarta gli host MX che non risolvono verso almeno
          * un indirizzo pubblico o che risolvono anche verso indirizzi privati,
-         * loopback, link-local o riservati (vedi {@see FILTER_FLAG_GLOBAL_RANGE}),
+         * loopback, link-local o riservati (vedi {@see PublicAddressPolicy}),
          * così {@see resolve()} non restituisce mai host che portano a SSRF
          * verso la rete interna se il client vi si connette (es. verifica
          * SMTP). Costa una query A e una AAAA per ogni host. Va disattivato
@@ -42,6 +46,8 @@ final readonly class DnsMxResolver implements MxResolver
          */
         private bool $rejectNonPublicHosts = true,
     ) {
+        $this->nativeDnsClient = new NativeDnsClient();
+        $this->publicAddressPolicy = new PublicAddressPolicy();
     }
 
     #[\Override]
@@ -50,7 +56,7 @@ final readonly class DnsMxResolver implements MxResolver
         // Il punto finale rende il nome FQDN ed evita l'append dei search domain del resolver
         $fqdn = $domain . '.';
 
-        $records = $this->query($fqdn, DNS_MX);
+        $records = $this->nativeDnsClient->query($fqdn, DNS_MX);
 
         if (false === $records) {
             return EmailError::DNS_FAILURE;
@@ -125,7 +131,7 @@ final readonly class DnsMxResolver implements MxResolver
             return EmailError::NO_MX_RECORD;
         }
 
-        $addresses = $this->addressesOf($domain);
+        $addresses = $this->nativeDnsClient->addressesOf($domain);
 
         if (false === $addresses) {
             return EmailError::DNS_FAILURE;
@@ -153,24 +159,16 @@ final readonly class DnsMxResolver implements MxResolver
         $dnsFailure = false;
 
         foreach ($hosts as $host) {
-            $addresses = $this->addressesOf($host);
+            $addresses = $this->nativeDnsClient->addressesOf($host);
 
             if (false === $addresses) {
                 $dnsFailure = true;
                 continue;
             }
 
-            if ([] === $addresses) {
-                continue;
+            if ($this->publicAddressPolicy->areAllPublic($addresses)) {
+                $safe[] = $host;
             }
-
-            foreach ($addresses as $address) {
-                if (false === filter_var($address, FILTER_VALIDATE_IP, FILTER_FLAG_GLOBAL_RANGE)) {
-                    continue 2;
-                }
-            }
-
-            $safe[] = $host;
         }
 
         if ([] !== $safe) {
@@ -178,48 +176,5 @@ final readonly class DnsMxResolver implements MxResolver
         }
 
         return $dnsFailure ? EmailError::DNS_FAILURE : EmailError::NON_PUBLIC_MX_HOST;
-    }
-
-    /**
-     * Indirizzi IPv4 e IPv6 di $host; false se una delle due query fallisce.
-     *
-     * @return list<string>|false
-     */
-    private function addressesOf(string $host): array|false
-    {
-        $fqdn = $host . '.';
-        $a = $this->query($fqdn, DNS_A);
-        $aaaa = $this->query($fqdn, DNS_AAAA);
-
-        if (false === $a || false === $aaaa) {
-            return false;
-        }
-
-        $addresses = [];
-        foreach ([...$a, ...$aaaa] as $record) {
-            $ip = is_array($record) ? ($record['ip'] ?? $record['ipv6'] ?? null) : null;
-            if (is_string($ip)) {
-                $addresses[] = $ip;
-            }
-        }
-
-        return $addresses;
-    }
-
-    /**
-     * dns_get_record() restituisce [] per NXDOMAIN/NODATA e false (con un
-     * warning) per SERVFAIL/timeout: il warning viene intercettato senza '@'.
-     *
-     * @return array<array-key, mixed>|false
-     */
-    private function query(string $fqdn, int $type): array|false
-    {
-        set_error_handler(static fn (int $errno, string $errstr): bool => true);
-
-        try {
-            return dns_get_record($fqdn, $type);
-        } finally {
-            restore_error_handler();
-        }
     }
 }

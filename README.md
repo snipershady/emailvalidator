@@ -48,6 +48,10 @@ EmailValidator\Service\MxResolver        interface for MX record resolution
 EmailValidator\Service\DnsMxResolver     real DNS implementation of MxResolver
 EmailValidator\Dto\EmailValidationResult immutable object holding the validation outcome
 EmailValidator\Enum\EmailError           enum of possible failure reasons
+EmailValidator\Service\MailboxProber     optional interface for mailbox verification
+EmailValidator\Service\SmtpMailboxProber real SMTP verification (RCPT TO)
+EmailValidator\Dto\MailboxProbeResult    outcome of the mailbox verification
+EmailValidator\Enum\MailboxStatus        enum of verification outcomes
 ```
 
 ## Client documentation
@@ -222,6 +226,7 @@ The target must have at least two labels and an alphabetic TLD (or IDN in punyco
 - loopback (`127.0.0.0/8`, `::1`);
 - private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`);
 - link-local, including the cloud metadata endpoint (`169.254.0.0/16`, `fe80::/10`);
+- multicast, site-local, and NAT64 addresses (`64:ff9b::/96`) wrapping a non-public IPv4;
 - other reserved or non-routable ranges.
 
 A host with no A/AAAA record is discarded, because it's unreachable. The same filter applies to the implicit host when `allowImplicitMx` is enabled.
@@ -285,6 +290,64 @@ $result = $validator->validate('mario.rossi+shop@gmail.com');
 $result->isValid();          // false
 $result->getError();         // EmailError::GMAIL_ALIAS
 ```
+
+### SMTP mailbox verification (optional)
+
+`EmailValidator` stops at MX records. `SmtpMailboxProber` goes one step further: it connects to the domain's mail server and asks whether it accepts the recipient (`RCPT TO`), never reaching `DATA`, so **no message is ever sent**. It is a separate component: `EmailValidator` never uses it.
+
+```php
+use EmailValidator\Enum\MailboxStatus;
+use EmailValidator\Service\EmailValidator;
+use EmailValidator\Service\SmtpMailboxProber;
+
+$validator = new EmailValidator();
+$prober = new SmtpMailboxProber(heloHost: 'probe.yourdomain.com');
+
+$validation = $validator->validate('mario@example.com');
+
+if ($validation->isValid()) {
+    $probe = $prober->probe($validation);
+
+    $action = match ($probe->getStatus()) {
+        MailboxStatus::NOT_FOUND => 'reject',
+        MailboxStatus::EXISTS => 'accept',
+        MailboxStatus::CATCH_ALL, MailboxStatus::UNKNOWN => $probe->isTemporaryFailure() ? 'retry later' : 'accept with reservations',
+    };
+}
+```
+
+| `MailboxStatus` | Meaning |
+| --- | --- |
+| `EXISTS` | the server accepts the address and rejects a random one on the same domain, or reports the mailbox as full |
+| `NOT_FOUND` | the server explicitly states that the recipient does not exist |
+| `CATCH_ALL` | the server also accepts a random address: its answer proves nothing |
+| `UNKNOWN` | no conclusion: unreachable server, greylisting, blocked IP, ambiguous reply |
+
+Reject an address only on `NOT_FOUND`: `CATCH_ALL` and `UNKNOWN` are common for real mailboxes too. A generic `550` with no recognizable reason stays `UNKNOWN`, because it may also mean that your own IP is blocked. Not even `EXISTS` proves that the user controls the mailbox: that takes a confirmation email.
+
+`MailboxProbeResult` also exposes `getMxHost()`, `getSmtpCode()`, `getSmtpMessage()` (text chosen by the remote server, **untrusted**) and `isTemporaryFailure()` (4xx reply: retry in a few minutes). `probe()` throws `\InvalidArgumentException` when given a failed validation.
+
+```php
+public function __construct(
+    string $heloHost,              // FQDN of this machine, consistent with its reverse DNS
+    string $mailFrom = '',         // MAIL FROM sender; empty = "<>"
+    float $timeoutSeconds = 15.0,  // maximum duration of each connection (DNS excluded)
+    int $maxHosts = 2,             // maximum number of MX hosts to try
+    SmtpTransport $smtpTransport = new StreamSmtpTransport(),
+    HostAddressResolver $hostAddressResolver = new NativeDnsClient(),
+    Randomizer $randomizer = new Randomizer(),
+)
+```
+
+Before using it:
+
+- **Outbound port 25.** Many cloud providers and ISPs block it: every outcome is then `UNKNOWN`.
+- **IP reputation.** Many probes can get the IP blacklisted. Use a different IP from the one sending your mail, with consistent reverse DNS, and throttle.
+- **Duration.** With the defaults it can take 30 seconds plus DNS: run it in a queue, not during a web request.
+- **No STARTTLS.** The dialogue is in clear text; servers that require TLS yield `UNKNOWN`.
+- **SSRF and DNS rebinding.** Each host is resolved once and the connection goes to the verified IP, only if all of its addresses are public. This cannot be disabled, so servers on private IPs yield `UNKNOWN`.
+
+In tests, replace the `EmailValidator\Service\MailboxProber` interface with a fake implementation.
 
 ## Security
 

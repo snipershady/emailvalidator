@@ -62,6 +62,12 @@ function validaRegistrazione(EmailValidator $validator, mixed $input): array
 - Nel codice qui documentato `rejectNonPublicHosts` è attivo per default (in 1.0.2 era disattivato). Il resolver verifica A e AAAA per ciascun host e conserva solo quelli con almeno un indirizzo e con tutti gli indirizzi pubblici. Valuta `false` per server di posta interni su IP privati. Timeout e tentativi dipendono dal resolver di sistema. Se l’applicazione si connette agli host, applica i controlli sugli IP anche al momento della connessione, perché il DNS può cambiare.
 - Per una chiave di deduplicazione Gmail calcola `$validator->canonicalGmailAddress($email)` dopo la validazione e conserva anche l’indirizzo da usare per la consegna. Per esempio, `Mario.Rossi+shop@googlemail.com` produce `mariorossi@gmail.com`. Il metodo restituisce `null` per domini diversi da Gmail, sintassi invalida o parte locale canonica vuota. `isGmailAlias(string $email): bool` rileva gli alias. Entrambi i metodi operano senza DNS.
 
+## Verifica opzionale della casella
+
+`EmailValidator\Service\SmtpMailboxProber` verifica via SMTP se la casella esiste, senza inviare messaggi. Usalo solo se il progetto lo richiede esplicitamente, in un job in coda e mai durante una richiesta web: `(new SmtpMailboxProber(heloHost: 'probe.example.net'))->probe($result)`, dove `$result` è una validazione riuscita (altrimenti lancia `\InvalidArgumentException`). Richiede la porta 25 in uscita e un IP con reverse DNS coerente.
+
+Scarta l'indirizzo solo con `MailboxStatus::NOT_FOUND`. `CATCH_ALL` e `UNKNOWN` non sono errori dell'utente; se `isTemporaryFailure()` è `true` ripeti il job dopo qualche minuto. `getSmtpMessage()` è testo remoto non fidato. Dipendi dall'interfaccia `EmailValidator\Service\MailboxProber` e sostituiscila nei test.
+
 ## Test del progetto consumer
 
 Inietta un’implementazione locale di `EmailValidator\Service\MxResolver` nei test. Il metodo riceve il dominio normalizzato e restituisce una lista di nomi host ordinati per priorità oppure un caso di `EmailError`. Per simulare l’assenza di MX restituisci `NO_MX_RECORD`: il validatore tratta ogni array restituito dal resolver come un successo, anche se vuoto.
