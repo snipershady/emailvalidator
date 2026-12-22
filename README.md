@@ -295,6 +295,12 @@ $result->getError();         // EmailError::GMAIL_ALIAS
 
 `EmailValidator` stops at MX records. `SmtpMailboxProber` goes one step further: it connects to the domain's mail server and asks whether it accepts the recipient (`RCPT TO`), never reaching `DATA`, so **no message is ever sent**. It is a separate component: `EmailValidator` never uses it.
 
+> **⚠ Not suitable for gating sign-ups or for bulk verification.** Many probes from the same IP, especially against non-existent mailboxes, look like address harvesting for spam and can get it blacklisted; there is no published threshold below which you are safe. From an IP that is already blacklisted, or from a residential or dynamic line (usually listed in the Spamhaus PBL), many providers refuse the dialogue and the outcome is `UNKNOWN`.
+>
+> - **Sign-ups:** use `validate()`, a confirmation email, and a rate limit or captcha on the form.
+> - **Large lists:** use an external service, optionally behind the `MailboxProber` interface.
+> - **`SmtpMailboxProber`:** only for a few targeted checks, in a queue, from a dedicated IP and **never from the one that sends your mail**: a block would stop your legitimate email too.
+
 ```php
 use EmailValidator\Enum\MailboxStatus;
 use EmailValidator\Service\EmailValidator;
@@ -342,7 +348,7 @@ public function __construct(
 Before using it:
 
 - **Outbound port 25.** Many cloud providers and ISPs block it: every outcome is then `UNKNOWN`.
-- **IP reputation.** Many probes can get the IP blacklisted. Use a different IP from the one sending your mail, with consistent reverse DNS, and throttle.
+- **IP reputation.** You need a static, dedicated IP that is not blacklisted and whose reverse DNS matches `heloHost`. Throttle, and check `getSmtpMessage()`: if it mentions a blacklist, suspend the probes.
 - **Duration.** With the defaults it can take 30 seconds plus DNS: run it in a queue, not during a web request.
 - **No STARTTLS.** The dialogue is in clear text; servers that require TLS yield `UNKNOWN`.
 - **SSRF and DNS rebinding.** Each host is resolved once and the connection goes to the verified IP, only if all of its addresses are public. This cannot be disabled, so servers on private IPs yield `UNKNOWN`.

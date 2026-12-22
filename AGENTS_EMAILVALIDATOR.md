@@ -64,7 +64,7 @@ function validaRegistrazione(EmailValidator $validator, mixed $input): array
 
 ## Verifica opzionale della casella
 
-`EmailValidator\Service\SmtpMailboxProber` verifica via SMTP se la casella esiste, senza inviare messaggi. Usalo solo se il progetto lo richiede esplicitamente, in un job in coda e mai durante una richiesta web: `(new SmtpMailboxProber(heloHost: 'probe.example.net'))->probe($result)`, dove `$result` è una validazione riuscita (altrimenti lancia `\InvalidArgumentException`). Richiede la porta 25 in uscita e un IP con reverse DNS coerente.
+`EmailValidator\Service\SmtpMailboxProber` verifica via SMTP se la casella esiste, senza inviare messaggi. Usalo solo se il progetto lo richiede esplicitamente, in un job in coda e mai durante una richiesta web: `(new SmtpMailboxProber(heloHost: 'probe.example.net'))->probe($result)`, dove `$result` è una validazione riuscita (altrimenti lancia `\InvalidArgumentException`). Richiede la porta 25 in uscita e un IP dedicato con reverse DNS coerente, mai quello che invia la posta dell’applicazione. Non usarlo per bloccare le registrazioni né per verifiche in blocco, perché l’IP può finire in blacklist: per le registrazioni prevedi un’email di conferma.
 
 Scarta l'indirizzo solo con `MailboxStatus::NOT_FOUND`. `CATCH_ALL` e `UNKNOWN` non sono errori dell'utente; se `isTemporaryFailure()` è `true` ripeti il job dopo qualche minuto. `getSmtpMessage()` è testo remoto non fidato. Dipendi dall'interfaccia `EmailValidator\Service\MailboxProber` e sostituiscila nei test.
 

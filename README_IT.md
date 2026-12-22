@@ -295,6 +295,12 @@ $result->getError();         // EmailError::GMAIL_ALIAS
 
 `EmailValidator` si ferma ai record MX. `SmtpMailboxProber` fa un passo in più: si collega al server di posta del dominio e chiede se accetta il destinatario (`RCPT TO`), senza mai arrivare a `DATA`, quindi **senza inviare alcun messaggio**. È un componente separato: `EmailValidator` non lo usa mai.
 
+> **⚠ Non adatto a bloccare le registrazioni né a verifiche in blocco.** Molte verifiche dallo stesso IP, soprattutto verso caselle inesistenti, somigliano alla raccolta di indirizzi per spam e possono farlo finire in blacklist; non esiste una soglia pubblica sotto cui si è al sicuro. Da un IP già in blacklist, o da una linea domestica o dinamica (di solito elencata nella PBL di Spamhaus), molti provider rifiutano il dialogo e l'esito è `UNKNOWN`.
+>
+> - **Registrazioni:** usa `validate()`, un'email di conferma e un rate limit o captcha sul form.
+> - **Liste grandi:** usa un servizio esterno, eventualmente dietro l'interfaccia `MailboxProber`.
+> - **`SmtpMailboxProber`:** solo per poche verifiche mirate, in coda, da un IP dedicato e **mai da quello che invia la tua posta**: un blocco fermerebbe anche le email legittime.
+
 ```php
 use EmailValidator\Enum\MailboxStatus;
 use EmailValidator\Service\EmailValidator;
@@ -342,7 +348,7 @@ public function __construct(
 Prima di usarlo:
 
 - **Porta 25 in uscita.** Molti provider cloud e ISP la bloccano: in quel caso ogni esito è `UNKNOWN`.
-- **Reputazione dell'IP.** Molte verifiche possono far finire l'IP in blacklist. Usa un IP diverso da quello della tua posta, con reverse DNS coerente, e limita la frequenza.
+- **Reputazione dell'IP.** Serve un IP statico e dedicato, fuori dalle blacklist e con reverse DNS coerente con `heloHost`. Limita la frequenza e controlla `getSmtpMessage()`: se cita una blacklist, sospendi le verifiche.
 - **Tempi.** Con i default può durare 30 secondi più il DNS: eseguilo in una coda, non durante una richiesta web.
 - **Niente STARTTLS.** Il dialogo è in chiaro; i server che impongono TLS danno `UNKNOWN`.
 - **SSRF e DNS rebinding.** Ogni host viene risolto una volta e la connessione avviene verso l'IP verificato, solo se tutti i suoi indirizzi sono pubblici. Non è disattivabile, quindi i server su IP privati danno `UNKNOWN`.
